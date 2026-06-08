@@ -1,0 +1,120 @@
+# WebSocket Chat (Go) — Dashboard Demo
+
+## Can token come from headers?
+
+| When | Headers? |
+|------|----------|
+| **WebSocket connect** | **Yes** — `Authorization: Bearer <jwt>` on the Postman WebSocket request |
+| **Each chat message** | **No** — WebSocket frames are JSON only, not HTTP. Use body **or** rely on identity from connect header |
+
+After connect with a header token, you can send `join_room` / `message` **without** repeating the token.
+
+**Alternative (no JWT):** send `userId` + `username` in the JSON body.
+
+---
+
+## Run
+
+```bash
+go mod tidy
+go run .
+```
+
+---
+
+## Auth options (pick one)
+
+### A) Header on connect (recommended for Postman)
+
+1. `POST /api/auth/token` → get JWT  
+2. WebSocket URL: `ws://127.0.0.1:8080/ws`  
+3. Header: `Authorization: Bearer <jwt>`  
+4. Connect → then send messages **without** token in body:
+
+```json
+{
+  "type": "message",
+  "payload": {
+    "roomId": "general",
+    "text": "Hello!"
+  }
+}
+```
+
+### B) userId + username in body (no JWT)
+
+```json
+{
+  "type": "message",
+  "payload": {
+    "userId": "user-alice",
+    "username": "alice",
+    "roomId": "general",
+    "text": "Hello!"
+  }
+}
+```
+
+### C) Token in message body
+
+```json
+{
+  "type": "message",
+  "token": "eyJhbG...",
+  "payload": {
+    "roomId": "general",
+    "text": "Hello!"
+  }
+}
+```
+
+Priority: **token** → **userId+username** → **identity from connect header**.
+
+---
+
+## Two-user demo
+
+| Tab | Connect header | First message |
+|-----|----------------|---------------|
+| Alice | `Bearer <alice-jwt>` | `join_room` then `message` (no token in body) |
+| Bob | `Bearer <bob-jwt>` | same |
+
+Both must `join_room` for `general` to receive each other's broadcasts.
+
+---
+
+## Disconnect events
+
+**Someone closes Postman / loses connection** → other clients in the room receive:
+
+```json
+{
+  "type": "disconnected",
+  "user": { "id": "user-alice", "username": "alice" },
+  "payload": {
+    "reason": "connection_closed",
+    "roomId": "general",
+    "sessionId": "...",
+    "memberCount": 1
+  }
+}
+```
+
+Then a `leave` event with updated `memberCount`.
+
+**Graceful disconnect (before closing WS):**
+
+```json
+{
+  "type": "disconnect",
+  "payload": { "reason": "user_logged_out" }
+}
+```
+
+You get a `disconnected` ack; others in your rooms are notified too.
+
+## Event types
+
+`connect` · `join_room` · `leave` · `disconnect` · `disconnected` · `message` · `mute` · `unmute`
+
+Import `postman/websocket-chat.postman_collection.json`.

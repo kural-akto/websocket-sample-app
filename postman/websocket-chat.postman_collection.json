@@ -1,0 +1,98 @@
+{
+  "info": {
+    "name": "WebSocket Chat",
+    "description": "Auth: Authorization header on connect OR userId+username in message body.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8080" },
+    { "key": "wsUrl", "value": "ws://127.0.0.1:8080" },
+    { "key": "aliceToken", "value": "" },
+    { "key": "bobToken", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Get JWT - Alice",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const body = pm.response.json();",
+              "if (body.token) pm.collectionVariables.set('aliceToken', body.token);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"alice\",\n  \"userId\": \"user-alice\"\n}"
+        },
+        "url": "{{baseUrl}}/api/auth/token"
+      }
+    },
+    {
+      "name": "Get JWT - Bob",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "const body = pm.response.json();",
+              "if (body.token) pm.collectionVariables.set('bobToken', body.token);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"bob\",\n  \"userId\": \"user-bob\"\n}"
+        },
+        "url": "{{baseUrl}}/api/auth/token"
+      }
+    },
+    {
+      "name": "Chat WebSocket (Alice - header auth)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{aliceToken}}",
+            "description": "JWT read once at connect; no need in message body"
+          }
+        ],
+        "url": "{{wsUrl}}/ws"
+      }
+    },
+    {
+      "name": "Chat WebSocket (Bob - header auth)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{bobToken}}"
+          }
+        ],
+        "url": "{{wsUrl}}/ws"
+      }
+    },
+    {
+      "name": "Example messages (WS composer)",
+      "request": {
+        "method": "GET",
+        "url": "{{wsUrl}}/ws",
+        "description": "After connect with header auth:\n\njoin_room:\n{\"type\":\"join_room\",\"payload\":{\"roomId\":\"general\"}}\n\nmessage:\n{\"type\":\"message\",\"payload\":{\"roomId\":\"general\",\"text\":\"Hi!\"}}\n\n--- Without JWT (userId+username in body):\n\n{\"type\":\"message\",\"payload\":{\"userId\":\"user-alice\",\"username\":\"alice\",\"roomId\":\"general\",\"text\":\"Hi!\"}}"
+      }
+    }
+  ]
+}
