@@ -77,10 +77,19 @@ func (c *Client) authenticate(token string) error {
 }
 
 func mergeIdentity(ev ClientEvent, payload identityFields) identityFields {
+	userID := firstNonEmpty(ev.UserID, payload.UserID)
+	username := firstNonEmpty(ev.Username, payload.Username)
+
+	// Support "user" object at top level: {"user": {"id": "...", "username": "..."}}
+	if ev.User != nil {
+		userID = firstNonEmpty(userID, ev.User.ID)
+		username = firstNonEmpty(username, ev.User.Username)
+	}
+
 	return identityFields{
 		Token:    firstNonEmpty(ev.Token, payload.Token),
-		UserID:   firstNonEmpty(ev.UserID, payload.UserID),
-		Username: firstNonEmpty(ev.Username, payload.Username),
+		UserID:   userID,
+		Username: username,
 	}
 }
 
@@ -114,16 +123,21 @@ func (c *Client) resolveIdentity(id identityFields) error {
 }
 
 func (c *Client) handleClientEvent(ev ClientEvent) {
-	switch strings.TrimSpace(ev.Type) {
+	evType := strings.TrimSpace(ev.Type)
+	log.Printf("[%s] event=%s payload=%s", c.session, evType, string(ev.Payload))
+
+	switch evType {
 	case EventJoinRoom:
 		var in joinRoomIn
 		if err := json.Unmarshal(ev.Payload, &in); err != nil {
+			log.Printf("[%s] ERROR: join_room unmarshal: %v", c.session, err)
 			c.sendError("join_room: invalid payload")
 			return
 		}
 		if err := c.resolveIdentity(mergeIdentity(ev, identityFields{
 			Token: in.Token, UserID: in.UserID, Username: in.Username,
 		})); err != nil {
+			log.Printf("[%s] ERROR: join_room auth: %v", c.session, err)
 			c.sendError(err.Error())
 			return
 		}
@@ -131,6 +145,7 @@ func (c *Client) handleClientEvent(ev ClientEvent) {
 		if roomID == "" {
 			roomID = "general"
 		}
+		log.Printf("[%s] user=%s joining room=%s", c.session, c.username, roomID)
 		c.hub.JoinRoom(c, roomID)
 
 	case EventDisconnect:
@@ -142,11 +157,13 @@ func (c *Client) handleClientEvent(ev ClientEvent) {
 		if reason == "" {
 			reason = "client_disconnect"
 		}
+		log.Printf("[%s] user=%s disconnecting reason=%s", c.session, c.username, reason)
 		c.hub.DisconnectAllRooms(c, reason)
 
 	case EventLeave:
 		var in leaveIn
 		if err := json.Unmarshal(ev.Payload, &in); err != nil {
+			log.Printf("[%s] ERROR: leave unmarshal: %v", c.session, err)
 			c.sendError("leave: invalid payload")
 			return
 		}
@@ -154,17 +171,20 @@ func (c *Client) handleClientEvent(ev ClientEvent) {
 		if roomID == "" {
 			roomID = "general"
 		}
+		log.Printf("[%s] user=%s leaving room=%s", c.session, c.username, roomID)
 		c.hub.LeaveRoom(c, roomID)
 
 	case EventMessage:
 		var in messageIn
 		if err := json.Unmarshal(ev.Payload, &in); err != nil {
+			log.Printf("[%s] ERROR: message unmarshal: %v", c.session, err)
 			c.sendError("message: invalid payload")
 			return
 		}
 		if err := c.resolveIdentity(mergeIdentity(ev, identityFields{
 			Token: in.Token, UserID: in.UserID, Username: in.Username,
 		})); err != nil {
+			log.Printf("[%s] ERROR: message auth: %v", c.session, err)
 			c.sendError(err.Error())
 			return
 		}
@@ -180,44 +200,55 @@ func (c *Client) handleClientEvent(ev ClientEvent) {
 		if !c.inRoom(roomID) {
 			c.hub.JoinRoom(c, roomID)
 		}
+		log.Printf("[%s] user=%s message room=%s text=%q", c.session, c.username, roomID, text)
 		if err := c.hub.PublishMessage(c, roomID, text); err != nil {
+			log.Printf("[%s] ERROR: publish message: %v", c.session, err)
 			c.sendError(err.Error())
 		}
 
 	case EventMute:
 		var in muteIn
 		if err := json.Unmarshal(ev.Payload, &in); err != nil {
+			log.Printf("[%s] ERROR: mute unmarshal: %v", c.session, err)
 			c.sendError("mute: invalid payload")
 			return
 		}
 		if err := c.resolveIdentity(mergeIdentity(ev, identityFields{
 			Token: in.Token, UserID: in.UserID, Username: in.Username,
 		})); err != nil {
+			log.Printf("[%s] ERROR: mute auth: %v", c.session, err)
 			c.sendError(err.Error())
 			return
 		}
+		log.Printf("[%s] user=%s muting targetUserID=%s in room=%s", c.session, c.username, strings.TrimSpace(in.TargetUserID), strings.TrimSpace(in.RoomID))
 		if err := c.hub.SetMuted(c, strings.TrimSpace(in.RoomID), strings.TrimSpace(in.TargetUserID), true); err != nil {
+			log.Printf("[%s] ERROR: mute: %v", c.session, err)
 			c.sendError(err.Error())
 		}
 
 	case EventUnmute:
 		var in unmuteIn
 		if err := json.Unmarshal(ev.Payload, &in); err != nil {
+			log.Printf("[%s] ERROR: unmute unmarshal: %v", c.session, err)
 			c.sendError("unmute: invalid payload")
 			return
 		}
 		if err := c.resolveIdentity(mergeIdentity(ev, identityFields{
 			Token: in.Token, UserID: in.UserID, Username: in.Username,
 		})); err != nil {
+			log.Printf("[%s] ERROR: unmute auth: %v", c.session, err)
 			c.sendError(err.Error())
 			return
 		}
+		log.Printf("[%s] user=%s unmuting targetUserID=%s in room=%s", c.session, c.username, strings.TrimSpace(in.TargetUserID), strings.TrimSpace(in.RoomID))
 		if err := c.hub.SetMuted(c, strings.TrimSpace(in.RoomID), strings.TrimSpace(in.TargetUserID), false); err != nil {
+			log.Printf("[%s] ERROR: unmute: %v", c.session, err)
 			c.sendError(err.Error())
 		}
 
 	default:
-		c.sendError("unknown event type: " + ev.Type)
+		log.Printf("[%s] ERROR: unknown event type=%s", c.session, evType)
+		c.sendError("unknown event type: " + evType)
 	}
 }
 
@@ -264,5 +295,6 @@ func newClient(hub *Hub, conn Conn, headerToken string) *Client {
 		_ = c.authenticate(headerToken)
 	}
 	hub.register <- c
+	// Do NOT auto-join any room. User must send join_room event.
 	return c
 }

@@ -22,6 +22,14 @@ go run .
 
 ---
 
+## Workflow
+
+1. **Connect** → receive `connect` event with empty `rooms: []`
+2. **Join room** (required) → send `join_room` event
+3. **Send messages** → other members in the room broadcast
+
+---
+
 ## Auth options (pick one)
 
 ### A) Header on connect (recommended for Postman)
@@ -29,7 +37,17 @@ go run .
 1. `POST /api/auth/token` → get JWT  
 2. WebSocket URL: `ws://127.0.0.1:8080/ws`  
 3. Header: `Authorization: Bearer <jwt>`  
-4. Connect → then send messages **without** token in body:
+4. Connect → receive `connect` with `rooms: []`
+5. **Join room:**
+
+```json
+{
+  "type": "join_room",
+  "payload": { "roomId": "general" }
+}
+```
+
+6. Then send messages:
 
 ```json
 {
@@ -43,12 +61,23 @@ go run .
 
 ### B) userId + username in body (no JWT)
 
+Connect, then join and message with identity in payload:
+
+```json
+{
+  "type": "join_room",
+  "userId": "user-alice",
+  "username": "alice",
+  "payload": { "roomId": "general" }
+}
+```
+
 ```json
 {
   "type": "message",
+  "userId": "user-alice",
+  "username": "alice",
   "payload": {
-    "userId": "user-alice",
-    "username": "alice",
     "roomId": "general",
     "text": "Hello!"
   }
@@ -74,12 +103,12 @@ Priority: **token** → **userId+username** → **identity from connect header**
 
 ## Two-user demo
 
-| Tab | Connect header | First message |
-|-----|----------------|---------------|
-| Alice | `Bearer <alice-jwt>` | `join_room` then `message` (no token in body) |
-| Bob | `Bearer <bob-jwt>` | same |
+| Tab | Connect header | Join | Message |
+|-----|----------------|------|---------|
+| Alice | `Bearer <alice-jwt>` | `join_room` (no auth needed in payload) | Message broadcasts to room |
+| Bob | `Bearer <bob-jwt>` | same | same |
 
-Both must `join_room` for `general` to receive each other's broadcasts.
+Both must explicitly `join_room` for `general` to receive each other's broadcasts.
 
 ---
 

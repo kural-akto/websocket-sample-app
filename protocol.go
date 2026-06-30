@@ -104,6 +104,7 @@ type ClientEvent struct {
 	Token    string          `json:"token,omitempty"`
 	UserID   string          `json:"userId,omitempty"`
 	Username string          `json:"username,omitempty"`
+	User     *UserRef        `json:"user,omitempty"`
 	Payload  json.RawMessage `json:"payload"`
 }
 

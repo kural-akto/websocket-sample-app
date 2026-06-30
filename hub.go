@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log"
 	"sync"
 	"time"
 
@@ -57,19 +58,35 @@ func NewHub(maxHistory int) *Hub {
 func (h *Hub) Run() {
 	for {
 		select {
-		case client := <-h.register:
-			h.mu.Lock()
-			h.clients[client] = true
-			h.mu.Unlock()
+	case client := <-h.register:
+		h.mu.Lock()
+		h.clients[client] = true
+		h.mu.Unlock()
+		log.Printf("CLIENT CONNECTED session=%s total_clients=%d", client.session, len(h.clients))
 
-			client.sendEvent(newEvent(EventConnect, client.userRef(), connectPayload{
-				SessionID:  client.session,
-				Rooms:      client.roomList(),
-				ServerTime: time.Now().UTC(),
-			}))
+		client.sendEvent(newEvent(EventConnect, client.userRef(), connectPayload{
+			SessionID:  client.session,
+			Rooms:      client.roomList(),
+			ServerTime: time.Now().UTC(),
+		}))
 
-		case client := <-h.unregister:
+	case client := <-h.unregister:
+		rooms := client.roomList()
+		h.mu.Lock()
+		registered := false
+		if _, ok := h.clients[client]; ok {
+			registered = true
+			delete(h.clients, client)
+			for _, roomID := range rooms {
+				h.removeFromRoomLocked(client, roomID)
+			}
+		}
+		h.mu.Unlock()
+
+		if registered {
+			log.Printf("CLIENT DISCONNECTED session=%s user=%s rooms=%v total_clients=%d", client.session, client.username, rooms, len(h.clients))
 			h.handleDisconnect(client, "connection_closed")
+		}
 
 		case re := <-h.broadcast:
 			h.mu.RLock()
@@ -113,6 +130,8 @@ func (h *Hub) JoinRoom(client *Client, roomID string) {
 	h.mu.Lock()
 	if client.inRoom(roomID) {
 		h.mu.Unlock()
+		log.Printf("[%s] user=%s already in room=%s, ignoring join_room", client.session, client.username, roomID)
+		client.sendError("event_ignored: already in room " + roomID)
 		return
 	}
 	client.mu.Lock()
@@ -130,6 +149,7 @@ func (h *Hub) JoinRoom(client *Client, roomID string) {
 	h.appendHistoryLocked(ev)
 	h.mu.Unlock()
 
+	log.Printf("JOIN_ROOM session=%s user=%s room=%s memberCount=%d", client.session, client.username, roomID, count)
 	h.publishRoom(roomID, ev)
 }
 
@@ -213,6 +233,7 @@ func (h *Hub) LeaveRoom(client *Client, roomID string) {
 	h.mu.Lock()
 	if !client.inRoom(roomID) {
 		h.mu.Unlock()
+		log.Printf("ERROR session=%s user=%s: leave room=%s not joined", client.session, client.username, roomID)
 		client.sendError("leave: not in room")
 		return
 	}
@@ -225,7 +246,7 @@ func (h *Hub) LeaveRoom(client *Client, roomID string) {
 		MemberCount: count,
 	})
 	h.appendHistory(ev)
-	// Leaver is already removed from the room map, so ack them directly.
+	log.Printf("LEAVE_ROOM session=%s user=%s room=%s memberCount=%d", client.session, client.username, roomID, count)
 	client.sendEvent(ev)
 	h.publishRoom(roomID, ev)
 }
@@ -248,12 +269,15 @@ func (h *Hub) PublishMessage(client *Client, roomID, text string) error {
 		roomID = "general"
 	}
 	if client.userID == "" {
+		log.Printf("ERROR session=%s: publish message without auth", client.session)
 		return errNotAuthenticated
 	}
 	if !client.inRoom(roomID) {
+		log.Printf("ERROR session=%s user=%s: publish message to room=%s not joined", client.session, client.username, roomID)
 		return errNotInRoom
 	}
 	if h.isMuted(roomID, client.userID) {
+		log.Printf("MUTED session=%s user=%s room=%s", client.session, client.username, roomID)
 		return errMuted
 	}
 
@@ -263,6 +287,7 @@ func (h *Hub) PublishMessage(client *Client, roomID, text string) error {
 		Text:      text,
 	})
 	h.appendHistory(ev)
+	log.Printf("PUBLISH_MESSAGE session=%s user=%s room=%s msglen=%d", client.session, client.username, roomID, len(text))
 	h.publishRoom(roomID, ev)
 	return nil
 }
@@ -272,12 +297,14 @@ func (h *Hub) SetMuted(actor *Client, roomID, targetUserID string, muted bool) e
 		roomID = "general"
 	}
 	if actor.userID == "" {
+		log.Printf("ERROR: SetMuted session=%s actor not authenticated", actor.session)
 		return errNotAuthenticated
 	}
 	if targetUserID == "" {
 		return errInvalidTarget
 	}
 	if !actor.inRoom(roomID) {
+		log.Printf("ERROR session=%s user=%s: mute in room=%s not joined", actor.session, actor.username, roomID)
 		return errNotInRoom
 	}
 
@@ -285,6 +312,21 @@ func (h *Hub) SetMuted(actor *Client, roomID, targetUserID string, muted bool) e
 	if h.muted[roomID] == nil {
 		h.muted[roomID] = make(map[string]bool)
 	}
+	isMuted := h.muted[roomID][targetUserID]
+	newMuteState := muted
+
+	if isMuted == newMuteState {
+		h.mu.Unlock()
+		state := "muted"
+		if !muted {
+			state = "unmuted"
+		}
+		log.Printf("[%s] user=%s mute target=%s already %s, ignoring", actor.session, actor.username, targetUserID, state)
+		msg := "event_ignored: target already " + state
+		actor.sendError(msg)
+		return nil
+	}
+
 	if muted {
 		h.muted[roomID][targetUserID] = true
 	} else {
@@ -302,6 +344,7 @@ func (h *Hub) SetMuted(actor *Client, roomID, targetUserID string, muted bool) e
 		Muted:        muted,
 	})
 	h.appendHistory(ev)
+	log.Printf("MUTE_STATE session=%s user=%s target=%s muted=%v room=%s", actor.session, actor.username, targetUserID, muted, roomID)
 	h.publishRoom(roomID, ev)
 	return nil
 }
@@ -343,8 +386,14 @@ func (h *Hub) appendHistoryLocked(ev Event) {
 func (h *Hub) publishRoom(roomID string, ev Event) {
 	data, err := marshalEvent(ev)
 	if err != nil {
+		log.Printf("ERROR: marshal event type=%s: %v", ev.Type, err)
 		return
 	}
+	user := "unknown"
+	if ev.User != nil {
+		user = ev.User.Username
+	}
+	log.Printf("BROADCAST room=%s event=%s user=%s", roomID, ev.Type, user)
 	h.broadcast <- roomEvent{roomID: roomID, data: data}
 }
 
