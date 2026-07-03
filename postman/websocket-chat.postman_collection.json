@@ -1,12 +1,12 @@
 {
   "info": {
     "name": "WebSocket Chat",
-    "description": "Auth: Authorization header on connect OR userId+username in message body.",
+    "description": "HTTPS/WSS with self-signed certificates. Disable SSL verification in Postman settings (Settings > General > SSL certificate verification: OFF).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://127.0.0.1:8080" },
-    { "key": "wsUrl", "value": "ws://127.0.0.1:8080" },
+    { "key": "baseUrl", "value": "https://127.0.0.1:8088" },
+    { "key": "wsUrl", "value": "wss://127.0.0.1:8088" },
     { "key": "aliceToken", "value": "" },
     { "key": "bobToken", "value": "" }
   ],

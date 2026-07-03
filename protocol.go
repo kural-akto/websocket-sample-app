@@ -96,16 +96,18 @@ type Event struct {
 	Type      string          `json:"type"`
 	Timestamp time.Time       `json:"timestamp"`
 	User      *UserRef        `json:"user,omitempty"`
+	RequestID string          `json:"requestId,omitempty"`
 	Payload   json.RawMessage `json:"payload"`
 }
 
 type ClientEvent struct {
-	Type     string          `json:"type"`
-	Token    string          `json:"token,omitempty"`
-	UserID   string          `json:"userId,omitempty"`
-	Username string          `json:"username,omitempty"`
-	User     *UserRef        `json:"user,omitempty"`
-	Payload  json.RawMessage `json:"payload"`
+	Type      string          `json:"type"`
+	RequestID string          `json:"requestId,omitempty"`
+	Token     string          `json:"token,omitempty"`
+	UserID    string          `json:"userId,omitempty"`
+	Username  string          `json:"username,omitempty"`
+	User      *UserRef        `json:"user,omitempty"`
+	Payload   json.RawMessage `json:"payload"`
 }
 
 type identityFields struct {
@@ -120,6 +122,17 @@ func newEvent(eventType string, user *UserRef, payload any) Event {
 		Type:      eventType,
 		Timestamp: time.Now().UTC(),
 		User:      user,
+		Payload:   raw,
+	}
+}
+
+func newEventWithRequestID(eventType string, user *UserRef, requestID string, payload any) Event {
+	raw, _ := json.Marshal(payload)
+	return Event{
+		Type:      eventType,
+		Timestamp: time.Now().UTC(),
+		User:      user,
+		RequestID: requestID,
 		Payload:   raw,
 	}
 }
